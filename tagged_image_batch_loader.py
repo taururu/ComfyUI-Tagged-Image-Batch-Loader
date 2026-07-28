@@ -41,6 +41,19 @@ def _is_comment_line(stripped_line):
     return False
 
 
+def _read_text_with_fallback(path):
+    """UTF-8（BOM付き含む）で読めなければ Shift-JIS (cp932) として読み直す。
+
+    Windows で作成した日本語タグ入り CSV は cp932 保存になっていることが多いため。
+    """
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp932")
+
+
 def _parse_csv(csv_path, dedupe_tags):
     """CSVを読み込み、有効なエントリのリストを返す。
 
@@ -48,8 +61,8 @@ def _parse_csv(csv_path, dedupe_tags):
     """
     entries = []
 
-    # UTF-8 BOM付きにも対応するため utf-8-sig で開く
-    with open(csv_path, "r", encoding="utf-8-sig", newline="") as f:
+    text = _read_text_with_fallback(csv_path)
+    with io.StringIO(text, newline="") as f:
         reader = csv.reader(f)
         for line_no, row in enumerate(reader, start=1):
             # 完全な空行はスキップ

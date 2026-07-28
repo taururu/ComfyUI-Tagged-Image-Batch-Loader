@@ -6,12 +6,13 @@ WAS Node Suite などの既存ノードには依存しない、独立した実�
 
 ## ノード一覧
 
-このリポジトリには 2 つのノードが含まれています。カテゴリはどちらも `taururu/Image` です。
+このリポジトリには 3 つのノードが含まれています。カテゴリはどれも `taururu/Image` です。
 
 | ノード表示名 | 概要 |
 |---|---|
 | **Tagged Image Batch Loader** | 画像を 1 枚選択して出力する基本ノード |
 | **Tagged Image Dual Loader** | メイン画像とサブ画像（ファイル名 suffix 付き）を同時に出力するノード |
+| **Tagged Image Loader (single/dual/through)** | `loader_mode` で single・dual・through を切り替えられる統合ノード。後発の互換維持のため、上記 2 ノードとは別に新規追加したものです |
 
 ---
 
@@ -211,6 +212,55 @@ Tagged Image Batch Loader と同様に **"Preview / Reload CSV"** ボタンで�
 | `save_prefix` | STRING | 保存ノードの `filename_prefix` に渡す文字列（日付フォルダ込み） |
 | `filename_body` | STRING | `save_prefix` から日付フォルダ部分を除いた、ファイル名部分のみの文字列 |
 | `selected_index` | INT | 選択された CSV エントリの 0 始まり index |
+
+---
+
+## Tagged Image Loader (single/dual/through)
+
+`loader_mode` パラメータで挙動を切り替える統合ノードです。既存の Batch Loader / Dual Loader はそのまま残しており、こちらは新しい選択肢として追加したものです。
+
+| `loader_mode` | 挙動 |
+|---|---|
+| `single` | Tagged Image Batch Loader と同じ。CSV から 1 枚選択して読み込みます。`image_secondary` にはメイン画像がそのまま複製出力されます |
+| `dual` | Tagged Image Dual Loader と同じ。CSV から 1 枚選び、`secondary_suffix` 付きのサブ画像も同時に読み込みます |
+| `through` | CSV を使いません。`image_in` に接続した画像と `tags_in` に入力したタグ文字列をそのまま使い、`save_prefix` / `filename_body` などのファイル名生成だけを行います |
+
+### through モードの使い方
+
+Load Image ノードなどから画像を `image_in` に接続し、カンマ区切りのタグ文字列（例: `Arisa,TG,Handjob`）を `tags_in` に接続します。CSV によるランダム選択は行われず、渡された画像とタグがそのまま使われます。
+
+```
+[Load Image] ── image ──────────────→ image_in
+[任意のテキストノード] ── "Arisa,TG" → tags_in
+                                          │
+                              [Tagged Image Loader (loader_mode=through)]
+                                          └─ save_prefix / filename_body → 保存ノードの filename_prefix
+```
+
+- `image_secondary_in` を接続しなければ、`image_secondary` にはメイン画像がそのまま複製出力されます（dual モードの `use_main` と同じ考え方）
+- `image_in` が未接続のまま `loader_mode=through` で実行するとエラーになります
+- `tags_in` が空欄の場合、タグなし（`tags = []`）として `save_prefix` / `filename_body` が生成されます
+- `filename_text` / `filename_stem` は空文字になります（参照元の CSV エントリが存在しないため）
+- `path` / `csv_filename` / `excluded_files` など CSV 関連のパラメータは through モードでは無視されます
+
+### 追加・変更パラメータ
+
+Tagged Image Dual Loader の全パラメータに加え、以下が追加されます。
+
+| パラメータ | 型 | デフォルト | 説明 |
+|---|---|---|---|
+| `loader_mode` | 選択 | `single` | ノードの動作モード（`single` / `dual` / `through`） |
+| `image_in`（optional） | IMAGE | - | through モードで使うメイン画像 |
+| `image_secondary_in`（optional） | IMAGE | - | through モードで使うサブ画像。未接続なら `image_in` を複製 |
+| `tags_in`（optional） | STRING | `""` | through モードで使うカンマ区切りのタグ文字列 |
+
+### 出力一覧
+
+Tagged Image Dual Loader と同じ 10 出力です（`image` / `image_secondary` / `filename_text` / `filename_stem` / `tag_1` / `tag_2` / `tags_text` / `save_prefix` / `filename_body` / `selected_index`）。
+
+### CSV プレビュー機能
+
+`loader_mode` が `single` / `dual` のときは、他の 2 ノードと同様に **"Preview / Reload CSV"** ボタンが使えます。`dual` のときのみサブ画像のサムネイルも表示されます。`through` のときはボタンを押すとアラートが表示され、プレビューは行われません（CSV を使わないため）。
 
 ---
 

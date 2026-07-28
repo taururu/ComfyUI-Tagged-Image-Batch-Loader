@@ -10,6 +10,10 @@ const NODE_CONFIG = {
         endpoint: "/taururu/dual_loader/preview",
         dual: true,
     },
+    TaggedImageLoader: {
+        endpoint: "/taururu/loader/preview",
+        dual: "loader_mode",
+    },
 };
 
 function getWidgetValue(node, name) {
@@ -160,6 +164,18 @@ app.registerExtension({
         if (!config) return;
 
         node.addWidget("button", "Preview / Reload CSV", null, async () => {
+            // loader_mode が "through" の場合は CSV を使わないため、プレビュー対象がない
+            const loaderMode = getWidgetValue(node, "loader_mode");
+            if (loaderMode === "through") {
+                alert("loader_mode が through のときは CSV を使用しないため、プレビューできません。");
+                return;
+            }
+
+            // dual が文字列のときは、そのウィジェット値（loader_mode）で dual/single を判定する
+            const isDual = typeof config.dual === "string"
+                ? getWidgetValue(node, config.dual) === "dual"
+                : !!config.dual;
+
             const path         = getWidgetValue(node, "path")         ?? "";
             const csv_filename = getWidgetValue(node, "csv_filename") ?? "image_tags.csv";
 
@@ -172,7 +188,7 @@ app.registerExtension({
             let entries;
             try {
                 const query = { path, csv_filename };
-                if (config.dual) {
+                if (isDual) {
                     query.secondary_suffix = getWidgetValue(node, "secondary_suffix") ?? "_l";
                 }
                 const params = new URLSearchParams(query);
@@ -193,7 +209,7 @@ app.registerExtension({
                 return;
             }
 
-            showPreviewModal(entries, currentExcluded, config.dual, (newExcluded) => {
+            showPreviewModal(entries, currentExcluded, isDual, (newExcluded) => {
                 setWidgetValue(node, "excluded_files", JSON.stringify([...newExcluded]));
             });
         });

@@ -242,10 +242,56 @@ def _store_snapshot_to(snapshots_dict, max_snapshots, key, entries):
         del snapshots_dict[oldest]
 
 
+def _select_shuffled_incremental_index(state_dict, state_key, n, signature, seed):
+    """shuffled_incremental モード用のインデックス選択（モジュール共有用）。
+
+    有効なファイルの並び（signature）が前回と変わっていたら、CSVの差し替えや
+    excluded_files の変更とみなして新しいラウンド（シャッフルし直し）を開始する。
+    そうでなければ、同じラウンドの順列を先頭から順に消化し、
+    使い切ったら次のラウンドとして自動的に再シャッフルする。
+    これにより「N件を1回ずつランダムな順序で使い切ってから次の周へ」という
+    挙動になる。
+    """
+    state = state_dict.get(state_key)
+    same_signature = state is not None and state.get("signature") == signature
+
+    if same_signature:
+        permutation = state["permutation"]
+        pos = state["pos"]
+        round_no = state["round"]
+    else:
+        permutation = None
+        pos = 0
+        round_no = 0
+
+    if permutation is None or pos >= len(permutation):
+        if same_signature and permutation is not None:
+            round_no += 1
+        rng_seed = "|".join([str(seed), str(round_no)] + list(signature))
+        rng = random.Random(rng_seed)
+        permutation = list(range(n))
+        rng.shuffle(permutation)
+        pos = 0
+
+    selected_index = permutation[pos]
+    state_dict[state_key] = {
+        "signature": signature,
+        "permutation": permutation,
+        "pos": pos + 1,
+        "round": round_no,
+    }
+    return selected_index
+
+
 class TaggedImageBatchLoader:
     # incremental_image モード用の内部カウンタ
     # key = f"{resolved_path}|{csv_filename}|{label}"
     COUNTERS = {}
+
+    # shuffled_incremental モード用の内部状態
+    # key = f"{resolved_path}|{csv_filename}|{label}"
+    # value = {"signature", "permutation", "pos", "round"}
+    SHUFFLE_STATE = {}
 
     # キュー投入時(VALIDATE_INPUTS)に撮ったCSVスナップショット。
     # key = 入力シグネチャ（path/csv/mode/seed/index/label/dedupe_tags）, value = entries
@@ -272,7 +318,7 @@ class TaggedImageBatchLoader:
                 "path": ("STRING", {"default": "/workspace/images"}),
                 "csv_filename": ("STRING", {"default": "image_tags.csv"}),
                 "mode": (
-                    ["random", "incremental_image", "single_image"],
+                    ["random", "incremental_image", "shuffled_incremental", "single_image"],
                 ),
                 "seed": (
                     "INT",
@@ -479,6 +525,12 @@ class TaggedImageBatchLoader:
             else:
                 selected_index = (self.COUNTERS[counter_key] + 1) % n
                 self.COUNTERS[counter_key] = selected_index
+        elif mode == "shuffled_incremental":
+            counter_key = "{}|{}|{}".format(str(base_path), csv_filename, label)
+            signature = tuple(e["filename"] for e in valid_entries)
+            selected_index = _select_shuffled_incremental_index(
+                self.SHUFFLE_STATE, counter_key, n, signature, seed
+            )
         else:
             raise ValueError("Unknown mode: {}".format(mode))
 

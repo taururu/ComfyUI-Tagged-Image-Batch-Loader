@@ -14,6 +14,7 @@ from .tagged_image_batch_loader import (
     _parse_csv,
     _resolve_safe_image_path,
     _sanitize_filename_part,
+    _select_shuffled_incremental_index,
     _snapshot_key_base,
     _store_snapshot_to,
 )
@@ -91,6 +92,7 @@ class TaggedImageLoader:
     """
 
     COUNTERS = {}
+    SHUFFLE_STATE = {}
     _CSV_SNAPSHOTS = {}
     _MAX_SNAPSHOTS = 1000
 
@@ -112,7 +114,7 @@ class TaggedImageLoader:
                 "path": ("STRING", {"default": "/workspace/images"}),
                 "csv_filename": ("STRING", {"default": "image_tags.csv"}),
                 "mode": (
-                    ["random", "incremental_image", "single_image"],
+                    ["random", "incremental_image", "shuffled_incremental", "single_image"],
                 ),
                 "seed": (
                     "INT",
@@ -387,6 +389,12 @@ class TaggedImageLoader:
                 else:
                     selected_index = (self.COUNTERS[counter_key] + 1) % n
                     self.COUNTERS[counter_key] = selected_index
+            elif mode == "shuffled_incremental":
+                counter_key = "{}|{}|{}".format(str(base_path), csv_filename, label)
+                signature = tuple(e["filename"] for e in valid_entries)
+                selected_index = _select_shuffled_incremental_index(
+                    self.SHUFFLE_STATE, counter_key, n, signature, seed
+                )
             else:
                 raise ValueError("Unknown mode: {}".format(mode))
 

@@ -52,10 +52,10 @@ RunPod の初期化ルーチンで上記の場所に `git clone` するだけで
 |---|---|---|---|
 | `path` | STRING | `/workspace/images` | 画像フォルダのパス（絶対パス想定） |
 | `csv_filename` | STRING | `image_tags.csv` | `path` 内の CSV 設定ファイル名 |
-| `mode` | 選択 | `random` | 画像の選択方法（`random` / `incremental_image` / `single_image`） |
-| `seed` | INT | 0 | `random` モードで使う乱数 seed（control_after_generate 対応） |
+| `mode` | 選択 | `random` | 画像の選択方法（`random` / `incremental_image` / `shuffled_incremental` / `single_image`） |
+| `seed` | INT | 0 | `random` モードで使う乱数 seed（control_after_generate 対応）。`shuffled_incremental` ではシャッフル順を決める種として使用 |
 | `index` | INT | 0 | `single_image` の画像番号（0 始まり）。`incremental_image` では開始位置 |
-| `label` | STRING | `default` | `incremental_image` の内部カウンタを区別するラベル |
+| `label` | STRING | `default` | `incremental_image` / `shuffled_incremental` の内部状態を区別するラベル |
 | `action_text` | STRING | `Dance` | 保存名に含める追加テキスト。空欄なら省略 |
 | `filename_tag_mode` | 選択 | `all` | 保存名に含めるタグ（`all` / `first_only` / `first_two` / `none`） |
 | `tag_separator` | STRING | `_` | タグや保存名構成要素を結合する区切り文字 |
@@ -129,6 +129,7 @@ s8OcElHGwg-qx-mgkhcs-.jpg,Name-C,Suit
 - **random**: CSV 内の有効な画像から、`seed` を使ってランダムに 1 枚選びます。同じ seed なら同じ画像（決定的）。UI 側で seed を randomize にすれば、Queue ごとに選び直されます。
 - **single_image**: `index` で指定した画像を選びます（0 始まり）。件数を超えた場合は剰余で循環します。
 - **incremental_image**: 有効な画像を順番に 1 枚ずつ選びます。初回は `index % 件数` から開始し、Queue 実行ごとにカウンタが進みます。最後まで行くと先頭に戻ります。同じ `path` / `csv_filename` / `label` の組でカウンタを管理します。
+- **shuffled_incremental**: 有効な画像を「順序だけランダムにシャッフルした並び」で 1 枚ずつ選びます。全件を 1 回ずつ使い切ると、次の Queue で自動的に新しいシャッフル順（次のラウンド）を作って続けます。少ない試行回数でも各画像がまんべんなく選ばれるのが `random` との違いです。`seed` はシャッフル順を決める種として使われ、同じ `seed` なら同じラウンドで同じ順序になります。同じ `path` / `csv_filename` / `label` の組で状態（現在の並びと消化位置）を管理し、CSV の内容や `excluded_files` による対象ファイルの変化を検知すると、その時点で自動的に新しいラウンドとして仕切り直します。
 
 ## save_prefix の出力例
 
@@ -266,6 +267,6 @@ Tagged Image Dual Loader と同じ 10 出力です（`image` / `image_secondary`
 
 ## 既知の制限
 
-- `incremental_image` の内部カウンタは ComfyUI 再起動でリセットされます
+- `incremental_image` / `shuffled_incremental` の内部状態は ComfyUI 再起動でリセットされます
 - Queue の並列実行時、順序保証は限定的です
 - 接続先の保存ノード側が STRING 入力（`filename_prefix`）を受けられる必要があります

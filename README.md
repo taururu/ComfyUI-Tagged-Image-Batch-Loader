@@ -254,6 +254,35 @@ Tagged Image Dual Loader の全パラメータに加え、以下が追加され�
 | `image_in`（optional） | IMAGE | - | through モードで使うメイン画像 |
 | `image_secondary_in`（optional） | IMAGE | - | through モードで使うサブ画像。未接続なら `image_in` を複製 |
 | `tags_in`（optional） | STRING | `""` | through モードで使うカンマ区切りのタグ文字列 |
+| `filename_format`（optional） | STRING | `{tag}_{action}_{datetime}` | `filename_body` の並び順・区切りを決める書式（下記） |
+
+### `filename_format` の書き方
+
+`filename_body`（`save_prefix` のフォルダ名を除いた部分）の並びを自由に決められます。
+
+使える項目：
+
+| 項目 | 中身 |
+|---|---|
+| `{tag}` | `filename_tag_mode` で選んだタグを `tag_separator` でつないだもの |
+| `{action}` | `action_text` |
+| `{datetime}` | `datetime_format` で作った日時 |
+
+- 項目の間に書いた文字（`_` や `-` など）がそのまま区切りになります。
+- 値が空の項目は、隣の区切り文字ごと省かれます（`__` は残りません）。
+- 上記以外の `{...}` はそのまま文字として扱われます。
+- 区切りなどに使えない文字（`/` `\` `:` `*` `?` `"` `<` `>` `|`、改行、タブ）は `_` に置き換わります。
+- 空欄、または結果が空になる場合は、デフォルトの書式で作ります。
+- 日付フォルダ（`date_folder_format`）は変わりません。`save_prefix` の先頭に今まで通り付きます。
+- 既存ワークフローを開くと、入力欄が末尾に増えた影響で optional の値がずれる場合があります。
+
+例（タグ `cat` `smile`、アクション `Dance`、日時 `20261016-123456`）：
+
+| `filename_format` | `filename_body` |
+|---|---|
+| `{tag}_{action}_{datetime}`（デフォルト） | `cat_smile_Dance_20261016-123456` |
+| `{datetime}_{tag}_{action}` | `20261016-123456_cat_smile_Dance` |
+| `{datetime}-{action}` | `20261016-123456-Dance` |
 
 ### 出力一覧
 

@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import re
 import time
 from pathlib import Path
 
@@ -86,6 +87,9 @@ class TaggedImageLoader:
                image_secondary にはメイン画像がそのまま複製出力される。
     - dual:    CSVから1枚選び、suffix付きのサブ画像も同時に読み込む
                （Tagged Image Dual Loaderと同等）。
+    - ab_random: Aグループ（csv_filename、タグ付き・従来の動き）から1枚、
+               Bグループ（csv_filename_b、ファイル名のみ）からランダムに1枚選び、
+               それぞれ image / image_secondary として出力する。
     - through: CSVを使わず、image_in / tags_in に接続した外部の画像・タグ文字列を
                そのまま使う。ファイル名生成（save_prefix / filename_body）だけを
                タグ入力から行いたい場合に使う。
@@ -110,7 +114,7 @@ class TaggedImageLoader:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "loader_mode": (["single", "dual", "through"],),
+                "loader_mode": (["single", "dual", "through", "ab_random"],),
                 "path": ("STRING", {"default": "/workspace/images"}),
                 "csv_filename": ("STRING", {"default": "image_tags.csv"}),
                 "mode": (
@@ -152,6 +156,12 @@ class TaggedImageLoader:
                 "image_in": ("IMAGE",),
                 "image_secondary_in": ("IMAGE",),
                 "tags_in": ("STRING", {"default": "", "multiline": False}),
+                "csv_filename_b": ("STRING", {"default": "image_B.csv"}),
+                "path_b": ("STRING", {"default": ""}),
+                "filename_format": (
+                    "STRING",
+                    {"default": "{tag}_{action}_{datetime}"},
+                ),
             },
         }
 
@@ -201,6 +211,14 @@ class TaggedImageLoader:
             csv_path = os.path.join(str(base_path), csv_filename)
             if not os.path.exists(csv_path):
                 return "CSV file does not exist: {}".format(csv_path)
+
+            if kwargs.get("loader_mode") == "ab_random":
+                base_b = cls._resolve_base_b(base_path, kwargs.get("path_b"))
+                if not base_b.exists():
+                    return "Path (group B) does not exist: {}".format(base_b)
+                csv_b = os.path.join(str(base_b), kwargs.get("csv_filename_b") or "image_B.csv")
+                if not os.path.exists(csv_b):
+                    return "CSV file (group B) does not exist: {}".format(csv_b)
 
             dedupe_tags = kwargs.get("dedupe_tags", True)
             entries = _parse_csv(csv_path, dedupe_tags)
@@ -298,6 +316,9 @@ class TaggedImageLoader:
         image_in=None,
         image_secondary_in=None,
         tags_in="",
+        csv_filename_b="image_B.csv",
+        path_b="",
+        filename_format="{tag}_{action}_{datetime}",
     ):
         if loader_mode == "through":
             if image_in is None:
@@ -409,6 +430,10 @@ class TaggedImageLoader:
                 tensor_secondary = self._load_image_tensor(
                     secondary_path, selected["line_no"]
                 )
+            elif loader_mode == "ab_random":
+                tensor_secondary = self._load_group_b_tensor(
+                    base_path, path_b, csv_filename_b, seed, missing_file_policy
+                )
             else:
                 # single モード、または dual で use_main のときはメイン画像を複製
                 tensor_secondary = tensor
@@ -428,6 +453,7 @@ class TaggedImageLoader:
             date_folder_format=date_folder_format,
             datetime_format=datetime_format,
             timezone=timezone,
+            filename_format=filename_format,
         )
 
         return (
@@ -443,6 +469,49 @@ class TaggedImageLoader:
             selected_index,
         )
 
+    @staticmethod
+    def _resolve_base_b(base_path, path_b):
+        """path_b が空・null・none ならAと同じフォルダ、それ以外は指定フォルダ。"""
+        if not isinstance(path_b, str) or path_b.strip().lower() in ("", "null", "none"):
+            return base_path
+        return Path(path_b.strip()).resolve()
+
+    def _load_group_b_tensor(self, base_path, path_b, csv_filename_b, seed, missing_file_policy):
+        """Bグループ用CSV（ファイル名のみ）からランダムに1枚選んで読み込む。
+
+        Aとは独立した乱数列にするため、seedに "B" を付けて別のRandomを使う。
+        """
+        base_path = self._resolve_base_b(base_path, path_b)
+        if not base_path.exists():
+            raise ValueError("Path (group B) does not exist: {}".format(base_path))
+        csv_path_b = os.path.join(str(base_path), csv_filename_b)
+        if not os.path.exists(csv_path_b):
+            raise ValueError("CSV file (group B) does not exist: {}".format(csv_path_b))
+
+        entries_b = _parse_csv(csv_path_b, dedupe_tags=True)
+        valid_b = []
+        for entry in entries_b:
+            image_path = _resolve_safe_image_path(
+                base_path, entry["filename"], entry["line_no"]
+            )
+            if not image_path.exists():
+                if missing_file_policy == "error":
+                    raise ValueError(
+                        "Missing image file (group B) at line {}: {}".format(
+                            entry["line_no"], image_path
+                        )
+                    )
+                continue
+            valid_b.append((image_path, entry["line_no"]))
+        if not valid_b:
+            raise ValueError(
+                "No existing image files found in CSV (group B): {}".format(csv_path_b)
+            )
+
+        rng = random.Random("B:{}".format(seed))
+        image_path, line_no = valid_b[rng.randrange(len(valid_b))]
+        return self._load_image_tensor(image_path, line_no)
+
     def _load_image_tensor(self, image_path, line_no):
         try:
             img = Image.open(image_path)
@@ -457,6 +526,34 @@ class TaggedImageLoader:
         arr = np.array(img).astype(np.float32) / 255.0
         return torch.from_numpy(arr)[None,]
 
+    @staticmethod
+    def _apply_filename_format(fmt, values):
+        """{tag}/{action}/{datetime} を差し込む。値が空の項目は、隣の区切り文字ごと省く。"""
+        tokens = re.split(r"(\{tag\}|\{action\}|\{datetime\})", fmt or "")
+        out = ""
+        pending = ""
+        emitted = False
+        skip_next_literal = False
+        for tok in tokens:
+            if tok in ("{tag}", "{action}", "{datetime}"):
+                val = values[tok[1:-1]]
+                if val == "":
+                    pending = ""
+                    if not emitted:
+                        skip_next_literal = True
+                else:
+                    out += pending + val
+                    pending = ""
+                    emitted = True
+                    skip_next_literal = False
+            elif tok != "":
+                lit = re.sub(r'[\\/:*?"<>|\r\n\t]', "_", tok)
+                if skip_next_literal:
+                    skip_next_literal = False
+                else:
+                    pending += lit
+        return out + pending if emitted else ""
+
     def _build_save_prefix(
         self,
         tags,
@@ -466,6 +563,7 @@ class TaggedImageLoader:
         date_folder_format,
         datetime_format,
         timezone,
+        filename_format="{tag}_{action}_{datetime}",
     ):
         now = _get_now(timezone)
         date_folder = now.strftime(date_folder_format)
@@ -482,20 +580,20 @@ class TaggedImageLoader:
         else:
             used_tags = list(tags)
 
-        parts = []
-        for t in used_tags:
-            parts.append(t)
-        if action_text:
-            parts.append(action_text)
-        parts.append(datetime_str)
+        safe_tags = [
+            s for s in (_sanitize_filename_part(t) for t in used_tags) if s != ""
+        ]
+        values = {
+            "tag": tag_separator.join(safe_tags),
+            "action": _sanitize_filename_part(action_text or ""),
+            "datetime": _sanitize_filename_part(datetime_str),
+        }
 
-        safe_parts = []
-        for p in parts:
-            safe = _sanitize_filename_part(p)
-            if safe != "":
-                safe_parts.append(safe)
-
-        filename_body = tag_separator.join(safe_parts)
+        filename_body = self._apply_filename_format(filename_format, values)
+        if filename_body == "":
+            filename_body = self._apply_filename_format(
+                "{tag}_{action}_{datetime}", values
+            )
         safe_date_folder = _sanitize_filename_part(date_folder)
 
         if safe_date_folder:
